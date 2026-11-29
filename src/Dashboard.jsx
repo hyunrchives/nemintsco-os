@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useMemo, Fragment } from 'react';
 import { supabase } from './supabaseClient';
 import Papa from 'papaparse';
-import { Upload, LogOut, Trash2, RefreshCw, Calendar, Trophy, TrendingDown, TrendingUp, Download, Wallet, UserPlus, Edit, Printer, CheckCircle, Lock, Unlock, X, Home, Users, Gift, Plus, Clock } from 'lucide-react';
+import { Upload, LogOut, Trash2, RefreshCw, Calendar, Trophy, TrendingDown, TrendingUp, Download, Wallet, UserPlus, Edit, Printer, CheckCircle, Lock, Unlock, X, Home, Users, Gift, Clock } from 'lucide-react';
 import './Dashboard.css';
 import './DashboardTabs.css';
 import './DashboardDark.css';
@@ -16,8 +16,6 @@ const formatDate = (dateStr) => {
 };
 const shortDate = (dateStr) =>
   new Date(dateStr + 'T00:00:00').toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
-const weekdayShort = (dateStr) =>
-  new Date(dateStr + 'T00:00:00').toLocaleDateString('en-PH', { weekday: 'short' });
 
 // ============ BASIC PAY BRACKETS ============
 const BRACKETS = [
@@ -43,12 +41,6 @@ const IND_TIERS = [
   { min: 4000, rate: 0.10 },
   { min: 3000, rate: 0.05 },
 ];
-const RICE_GROUP_TARGET = 150000;
-const RICE_CAPTAIN_KG = 10;
-const RICE_MEMBER_KG = 5;
-const CAPTAIN_PER_MEMBER_DAY = 10;
-const CAPTAIN_WEEK_CAP = 600;
-const MAX_MEMBERS = 10;
 
 const individualRate = (earnings) => {
   const e = Number(earnings) || 0;
@@ -80,7 +72,6 @@ const getPrevPeriod = (start, end) => {
 const STATUS_FILTERS = ['All', 'HP', 'MP', 'LP', 'Zombie'];
 const DAILY_EXPORT_START = '2026-10-28';
 const EMPTY_DRIVER = { sap_id: '', full_name: '', phone: '', vehicle_plate: '', cash_advance: 0, coop_share: 0, other_deductions: 0, sss: 0, pagibig: 0, philhealth: 0, sss_loan: 0, pagibig_loan: 0 };
-const EMPTY_GROUP = { id: null, name: '', captain: '', members: [] };
 
 // ============ STANDALONE PAYSLIP HTML BUILDER ============
 const buildPayslipSectionHtml = (driver, dayRows, dateRangeString, periodStatus, esc, money, shortDate) => {
@@ -204,13 +195,39 @@ const PAYSLIP_SINGLE_CSS = `
   .line { border-bottom: 1px solid #000; padding: 0 3px; font-weight: bold; display: inline-block; min-width: 30mm; }
 `;
 
+// Supabase returns at most 1000 rows per request. This walks every page so nothing is silently cut off.
+const fetchAllRows = async (buildQuery, pageSize = 1000) => {
+  let all = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) return { data: null, error };
+    all = all.concat(data || []);
+    if (!data || data.length < pageSize) break;
+    from += pageSize;
+  }
+  return { data: all, error: null };
+};
+const fetchStatsRange = (start, end) =>
+  fetchAllRows(() =>
+    supabase.from('daily_driver_stats').select('*')
+      .gte('order_date', start).lte('order_date', end)
+      .order('order_date', { ascending: true }).order('sap_id', { ascending: true })
+  );
+const fetchUploadedDates = async () => {
+  const { data, error } = await fetchAllRows(() =>
+    supabase.from('drivers').select('order_date')
+      .order('order_date', { ascending: true }).order('sap_id', { ascending: true })
+  );
+  return { data, error };
+};
+
 export default function Dashboard({ session }) {
   const [rawDrivers, setDrivers] = useState([]);
   const [rawPayrollDrivers, setPayrollDrivers] = useState([]);
   const [rawIncDrivers, setIncDrivers] = useState([]);
   const [directory, setDirectory] = useState([]);
   const [brackets, setBrackets] = useState({});
-  const [groups, setGroups] = useState([]);
   const [bracketsReady, setBracketsReady] = useState('');
   const [breakdownSap, setBreakdownSap] = useState(null);
   const [breakdownOrders, setBreakdownOrders] = useState({});
@@ -223,7 +240,8 @@ export default function Dashboard({ session }) {
   const [selectedDate, setSelectedDate] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [incWeek, setIncWeek] = useState('');
+  const [incStart, setIncStart] = useState('');
+  const [incEnd, setIncEnd] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [payrollLoading, setPayrollLoading] = useState(false);
@@ -240,10 +258,6 @@ export default function Dashboard({ session }) {
   const [newDriver, setNewDriver] = useState(EMPTY_DRIVER);
   const [editingSapId, setEditingSapId] = useState(null);
   const [addingDriver, setAddingDriver] = useState(false);
-
-  const [groupForm, setGroupForm] = useState(EMPTY_GROUP);
-  const [memberSearch, setMemberSearch] = useState('');
-  const [savingGroup, setSavingGroup] = useState(false);
 
   const [deletingAll, setDeletingAll] = useState(false);
   const [wipeDirectory, setWipeDirectory] = useState(false);
@@ -336,25 +350,15 @@ export default function Dashboard({ session }) {
     if (data) setDirectory(data);
   };
 
-  const fetchGroups = async () => {
-    const { data, error } = await supabase.from('incentive_groups').select('*').order('name', { ascending: true });
-    if (!error && data) setGroups(data);
-  };
-
   const fetchBrackets = async (start, end) => {
     if (!start || !end) return {};
-    let all = [];
-    let from = 0;
-    while (true) {
-      const { data, error } = await supabase
-        .from('daily_brackets').select('*').gte('order_date', start).lte('order_date', end).range(from, from + 999);
-      if (error || !data) break;
-      all = all.concat(data);
-      if (data.length < 1000) break;
-      from += 1000;
-    }
+    const { data: all } = await fetchAllRows(() =>
+      supabase.from('daily_brackets').select('*')
+        .gte('order_date', start).lte('order_date', end)
+        .order('order_date', { ascending: true }).order('sap_id', { ascending: true })
+    );
     const fetched = {};
-    all.forEach((r) => { fetched[`${r.sap_id}__${r.order_date}`] = r; });
+    (all || []).forEach((r) => { fetched[`${r.sap_id}__${r.order_date}`] = r; });
     setBrackets((prev) => ({ ...prev, ...fetched }));
     return fetched;
   };
@@ -380,7 +384,7 @@ export default function Dashboard({ session }) {
   };
 
   const fetchAvailableDates = async () => {
-    const { data, error } = await supabase.from('drivers').select('order_date');
+    const { data, error } = await fetchUploadedDates();
     if (!error && data) {
       const unique = [...new Set(data.map((r) => r.order_date))].sort().reverse();
       setAvailableDates(unique);
@@ -390,7 +394,11 @@ export default function Dashboard({ session }) {
           setStartDate(unique[unique.length - 1]);
           setEndDate(unique[0]);
         }
-        if (!incWeek) setIncWeek(mondayOf(unique[0]));
+        if (!incStart && !incEnd) {
+          const monday = mondayOf(unique[0]);
+          setIncStart(unique.slice().reverse().find((d) => d >= monday) || unique[0]);
+          setIncEnd(unique[0]);
+        }
       }
     }
   };
@@ -407,8 +415,7 @@ export default function Dashboard({ session }) {
   const fetchPayrollDrivers = async (start, end) => {
     if (!start || !end) return;
     setPayrollLoading(true);
-    const { data, error } = await supabase
-      .from('daily_driver_stats').select('*').gte('order_date', start).lte('order_date', end);
+    const { data, error } = await fetchStatsRange(start, end);
     const rows = error ? [] : (data || []);
     if (!error) setPayrollDrivers(rows);
     let saved = await fetchBrackets(start, end);
@@ -417,19 +424,17 @@ export default function Dashboard({ session }) {
     if (prev) {
       const prevSaved = await fetchBrackets(prev[0], prev[1]);
       saved = { ...saved, ...prevSaved };
-      const { data: prevData } = await supabase
-        .from('daily_driver_stats').select('*').gte('order_date', prev[0]).lte('order_date', prev[1]);
+      const { data: prevData } = await fetchStatsRange(prev[0], prev[1]);
       allRows = [...rows, ...(prevData || [])];
     }
     if (periodStatus !== 'Paid') await autoFillBrackets(allRows, saved);
     setPayrollLoading(false);
   };
 
-  const fetchIncDrivers = async (weekStart) => {
-    if (!weekStart) return;
+  const fetchIncDrivers = async (start, end) => {
+    if (!start || !end || start > end) { setIncDrivers([]); return; }
     setIncLoading(true);
-    const { data, error } = await supabase
-      .from('daily_driver_stats').select('*').gte('order_date', weekStart).lte('order_date', addDays(weekStart, 6));
+    const { data, error } = await fetchStatsRange(start, end);
     if (!error) setIncDrivers(data || []);
     setIncLoading(false);
   };
@@ -495,7 +500,6 @@ export default function Dashboard({ session }) {
   };
 
   useEffect(() => { fetchAvailableDates(); fetchDirectory(); }, []);
-  useEffect(() => { if (isAdmin) fetchGroups(); }, [isAdmin]);
   useEffect(() => {
     if (!selectedDate) return;
     setBracketsReady('');
@@ -503,7 +507,7 @@ export default function Dashboard({ session }) {
     if (isAdmin) fetchBrackets(selectedDate, selectedDate).then(() => setBracketsReady(selectedDate));
   }, [selectedDate]);
   useEffect(() => { if (isAdmin && startDate && endDate) fetchPayrollDrivers(startDate, endDate); }, [startDate, endDate, isAdmin]);
-  useEffect(() => { if (isAdmin && incWeek) fetchIncDrivers(incWeek); }, [incWeek, isAdmin]);
+  useEffect(() => { if (isAdmin && incStart && incEnd) fetchIncDrivers(incStart, incEnd); }, [incStart, incEnd, isAdmin]);
 
   // ===== KM RANGE REPORT: seed the KM range from available dates =====
   useEffect(() => {
@@ -623,7 +627,7 @@ export default function Dashboard({ session }) {
       await fetchDirectory();
       if (selectedDate) fetchDrivers(selectedDate);
       if (isAdmin && startDate && endDate) fetchPayrollDrivers(startDate, endDate);
-      if (isAdmin && incWeek) fetchIncDrivers(incWeek);
+      if (isAdmin && incStart && incEnd) fetchIncDrivers(incStart, incEnd);
     }
     setAddingDriver(false);
   };
@@ -658,45 +662,6 @@ export default function Dashboard({ session }) {
     else await fetchDirectory();
   };
 
-  // ============ INCENTIVE GROUPS ============
-  const toggleMember = (sapId) => {
-    setGroupForm((f) => {
-      if (f.members.includes(sapId)) return { ...f, members: f.members.filter((m) => m !== sapId) };
-      if (f.members.length >= MAX_MEMBERS) { alert(`A group can have up to ${MAX_MEMBERS} members.`); return f; }
-      return { ...f, members: [...f.members, sapId] };
-    });
-  };
-
-  const handleSaveGroup = async (e) => {
-    e.preventDefault();
-    if (!groupForm.name.trim()) return alert('Enter a group name.');
-    if (!groupForm.captain) return alert('Pick the team captain.');
-    setSavingGroup(true);
-    const payload = {
-      name: groupForm.name.trim(),
-      captain_sap_id: groupForm.captain,
-      member_sap_ids: groupForm.members.filter((m) => m !== groupForm.captain),
-    };
-    const res = groupForm.id
-      ? await supabase.from('incentive_groups').update(payload).eq('id', groupForm.id)
-      : await supabase.from('incentive_groups').insert([payload]);
-    if (res.error) alert('Error saving group: ' + res.error.message);
-    else { setGroupForm(EMPTY_GROUP); setMemberSearch(''); await fetchGroups(); }
-    setSavingGroup(false);
-  };
-
-  const handleEditGroup = (g) => {
-    setGroupForm({ id: g.id, name: g.name, captain: String(g.captain_sap_id), members: (g.member_sap_ids || []).map(String) });
-    setMemberSearch('');
-  };
-
-  const handleDeleteGroup = async (g) => {
-    if (!window.confirm(`Delete group "${g.name}"?`)) return;
-    const { error } = await supabase.from('incentive_groups').delete().eq('id', g.id);
-    if (error) alert('Error deleting group: ' + error.message);
-    else { if (groupForm.id === g.id) setGroupForm(EMPTY_GROUP); await fetchGroups(); }
-  };
-
   // ============ DELETE ALL DATA ============
   const handleDeleteAll = async () => {
     if (!isAdmin) return alert('Access Denied.');
@@ -715,7 +680,7 @@ export default function Dashboard({ session }) {
     if (wipeDirectory) await supabase.from('driver_directory').delete().not('sap_id', 'is', null);
 
     setDrivers([]); setPayrollDrivers([]); setIncDrivers([]); setBrackets({}); setAvailableDates([]);
-    setSelectedDate(''); setStartDate(''); setEndDate(''); setIncWeek('');
+    setSelectedDate(''); setStartDate(''); setEndDate(''); setIncStart(''); setIncEnd('');
     setKmData([]); setKmFrom(''); setKmTo('');
     handleCancelEdit();
     await fetchDirectory();
@@ -920,7 +885,7 @@ export default function Dashboard({ session }) {
         return next;
       });
 
-      const { data, error } = await supabase.from('drivers').select('order_date');
+      const { data, error } = await fetchUploadedDates();
       if (error) throw new Error(error.message);
       const remaining = [...new Set((data || []).map((r) => r.order_date))].sort().reverse();
       setAvailableDates(remaining);
@@ -935,14 +900,14 @@ export default function Dashboard({ session }) {
         setEndDate(remaining[0] || '');
         if (!remaining.length) setPayrollDrivers([]);
       }
-      if (incWeek) {
-        const weekEnd = addDays(incWeek, 6);
-        const weekHasData = remaining.some((d) => d >= incWeek && d <= weekEnd);
-        if (!weekHasData) {
-          setIncWeek(remaining[0] ? mondayOf(remaining[0]) : '');
+      if (incStart || incEnd) {
+        const incStillValid = remaining.some((d) => d >= incStart && d <= incEnd);
+        if (!incStillValid) {
+          setIncStart(remaining[remaining.length - 1] || '');
+          setIncEnd(remaining[0] || '');
           if (!remaining.length) setIncDrivers([]);
         } else {
-          fetchIncDrivers(incWeek);
+          fetchIncDrivers(incStart, incEnd);
         }
       }
       if (kmFrom || kmTo) {
@@ -1121,78 +1086,49 @@ export default function Dashboard({ session }) {
   const prevRangeString = prevPeriod ? `${formatDate(prevPeriod[0])} - ${formatDate(prevPeriod[1])}` : '';
 
   // ============ INCENTIVES ============
-  const weekOptions = useMemo(
-    () => [...new Set(availableDates.map(mondayOf))].sort().reverse(),
-    [availableDates]
-  );
-  const weekDays = useMemo(
-    () => (incWeek ? Array.from({ length: 7 }, (_, i) => addDays(incWeek, i)) : []),
-    [incWeek]
-  );
+  const incDays = useMemo(() => {
+    if (!incStart || !incEnd || incStart > incEnd) return [];
+    const list = [];
+    let d = incStart;
+    while (d <= incEnd && list.length < 92) { list.push(d); d = addDays(d, 1); }
+    return list;
+  }, [incStart, incEnd]);
 
-  const { incentiveRows, groupCards } = useMemo(() => {
+  const incentiveRows = useMemo(() => {
     const stat = {};
-    const present = new Set();
     incDrivers.forEach((d) => {
       const id = String(d.sap_id).trim();
-      present.add(`${id}__${d.order_date}`);
       if (!stat[id]) stat[id] = { earnings: 0, individual: 0, days: 0, name: d.full_name };
       const e = Number(d.total_pay || 0);
       stat[id].earnings += e;
       stat[id].individual += round2(e * individualRate(e));
       stat[id].days += 1;
     });
-    const nameOf = (id) => stat[id]?.name || dirMap.get(id)?.full_name || id;
-
-    const cards = groups.map((g) => {
-      const captain = String(g.captain_sap_id).trim();
-      const members = (g.member_sap_ids || []).map((m) => String(m).trim()).filter((m) => m && m !== captain);
-      const perDay = weekDays.map((day) => members.filter((m) => present.has(`${m}__${day}`)).length);
-      const rawBonus = perDay.reduce((s, n) => s + n * CAPTAIN_PER_MEMBER_DAY, 0);
-      const total = members.reduce((s, m) => s + (stat[m]?.earnings || 0), 0);
+    return Object.keys(stat).map((id) => {
+      const individual = round2(stat[id].individual);
       return {
-        id: g.id, name: g.name, captain, captainName: nameOf(captain), members,
-        perDay, bonus: Math.min(rawBonus, CAPTAIN_WEEK_CAP), rawBonus,
-        total, riceOk: total >= RICE_GROUP_TARGET,
-        raw: g,
-      };
-    });
-
-    const roleMap = {};
-    cards.forEach((c) => {
-      roleMap[c.captain] = { role: 'Captain', group: c.name };
-      c.members.forEach((m) => { if (!roleMap[m]) roleMap[m] = { role: 'Member', group: c.name }; });
-    });
-
-    const ids = new Set([...Object.keys(stat), ...Object.keys(roleMap)]);
-    const rows = [...ids].map((id) => {
-      const individual = round2(stat[id]?.individual || 0);
-      const captain_bonus = cards.filter((c) => c.captain === id).reduce((s, c) => s + c.bonus, 0);
-      const rice_kg = cards.reduce((s, c) => {
-        if (!c.riceOk) return s;
-        if (c.captain === id) return s + RICE_CAPTAIN_KG;
-        return c.members.includes(id) ? s + RICE_MEMBER_KG : s;
-      }, 0);
-      return {
-        sap_id: id, full_name: nameOf(id),
-        role: roleMap[id]?.role || '', group_name: roleMap[id]?.group || '',
-        week_earnings: round2(stat[id]?.earnings || 0), individual, captain_bonus, rice_kg,
-        total_cash: round2(individual + captain_bonus),
+        sap_id: id,
+        full_name: stat[id].name || dirMap.get(id)?.full_name || id,
+        week_earnings: round2(stat[id].earnings),
+        individual,
+        total_cash: individual,
       };
     }).sort((a, b) => String(a.sap_id).localeCompare(String(b.sap_id), undefined, { numeric: true }));
-
-    return { incentiveRows: rows, groupCards: cards };
-  }, [incDrivers, groups, weekDays, dirMap]);
+  }, [incDrivers, dirMap]);
 
   const incentiveTotals = useMemo(() => ({
     cash: incentiveRows.reduce((s, r) => s + r.total_cash, 0),
-    individual: incentiveRows.reduce((s, r) => s + r.individual, 0),
-    captain: incentiveRows.reduce((s, r) => s + r.captain_bonus, 0),
-    rice: incentiveRows.reduce((s, r) => s + r.rice_kg, 0),
+    qualified: incentiveRows.filter((r) => r.individual > 0).length,
   }), [incentiveRows]);
 
-  const incWeekRange = incWeek ? `${formatDate(incWeek)} - ${formatDate(addDays(incWeek, 6))}` : 'Select week';
-  const incReleaseDate = incWeek ? formatDate(addDays(incWeek, 8)) : '';
+  const incRangeLabel = incStart && incEnd ? `${formatDate(incStart)} - ${formatDate(incEnd)}` : 'Select dates';
+  // released on the first Tuesday after the last day of the chosen range
+  const incReleaseDate = (() => {
+    if (!incEnd) return '';
+    let d = addDays(incEnd, 1);
+    while (new Date(d + 'T00:00:00').getDay() !== 2) d = addDays(d, 1);
+    return formatDate(d);
+  })();
 
   const incBreakdown = useMemo(() => {
     if (!incBreakdownSap) return null;
@@ -1201,7 +1137,7 @@ export default function Dashboard({ session }) {
     if (!row) return null;
     const byDay = {};
     incDrivers.forEach((d) => { if (String(d.sap_id).trim() === id) byDay[d.order_date] = d; });
-    const days = weekDays.map((date) => {
+    const days = incDays.map((date) => {
       const rec = byDay[date];
       const earnings = Number(rec?.total_pay || 0);
       const rate = individualRate(earnings);
@@ -1213,7 +1149,7 @@ export default function Dashboard({ session }) {
       qualifiedDays: days.filter((d) => d.incentive > 0).length,
       barMax: Math.max(IND_TIERS[0].min, ...days.map((d) => d.earnings)),
     };
-  }, [incBreakdownSap, incentiveRows, incDrivers, weekDays]);
+  }, [incBreakdownSap, incentiveRows, incDrivers, incDays]);
 
   // ===== KM RANGE REPORT: totals + filtered view =====
   const kmTotals = useMemo(() => {
@@ -1392,16 +1328,11 @@ export default function Dashboard({ session }) {
     downloadCSV(incentiveRows.map((r) => ({
       'SAP ID': r.sap_id,
       'NAME': r.full_name,
-      'Group': r.group_name || '-',
-      'Role': r.role || '-',
       'Week Earnings': r.week_earnings.toFixed(2),
-      'Individual Incentive': r.individual.toFixed(2),
-      'Captain Bonus': r.captain_bonus.toFixed(2),
-      'Rice (kg)': r.rice_kg,
-      'Total Cash Incentive': r.total_cash.toFixed(2),
-      'Week': incWeekRange,
+      'Incentive': r.individual.toFixed(2),
+      'Period': incRangeLabel,
       'Release Date': incReleaseDate,
-    })), `Incentives_${incWeek}.csv`);
+    })), `Incentives_${incStart}_to_${incEnd}.csv`);
   };
 
   const handleExportDaily = async () => {
@@ -1551,15 +1482,6 @@ export default function Dashboard({ session }) {
       String(d.vehicle_plate || '').toLowerCase().includes(q)
     );
   }, [combinedDirectory, dirSearch]);
-
-  const memberChoices = useMemo(() => {
-    const q = memberSearch.trim().toLowerCase();
-    return combinedDirectory.filter((d) => {
-      if (String(d.sap_id) === groupForm.captain) return false;
-      if (!q) return true;
-      return String(d.full_name || '').toLowerCase().includes(q) || String(d.sap_id || '').toLowerCase().includes(q);
-    });
-  }, [combinedDirectory, memberSearch, groupForm.captain]);
 
   // ---------- view helpers ----------
   const rawName = (session?.user?.email || 'there').split('@')[0];
@@ -1970,139 +1892,58 @@ export default function Dashboard({ session }) {
                 <div className="rv-panel-head">
                   <div>
                     <h3><Gift size={18} /> Incentives</h3>
-                    <p className="rv-sub">{incWeekRange} · Released every Tuesday{incReleaseDate ? ` (${incReleaseDate})` : ''}</p>
+                    <p className="rv-sub">{incRangeLabel} · Released every Tuesday{incReleaseDate ? ` (${incReleaseDate})` : ''}</p>
                   </div>
                   <button onClick={handleExportIncentives} className="rv-pill-btn primary"><Download size={16} /> Export</button>
                 </div>
 
                 <div className="rv-payroll-controls">
                   <div className="rv-select">
-                    <span className="rv-sub" style={{ margin: 0 }}>Week (Mon-Sun)</span>
-                    <select value={incWeek} onChange={(e) => setIncWeek(e.target.value)} disabled={weekOptions.length === 0}>
-                      {weekOptions.length === 0 && <option value="">No data yet</option>}
-                      {weekOptions.map((w) => <option key={w} value={w}>{formatDate(w)} - {formatDate(addDays(w, 6))}</option>)}
+                    <span className="rv-sub" style={{ margin: 0 }}>From</span>
+                    <select value={incStart} onChange={(e) => setIncStart(e.target.value)} disabled={availableDates.length === 0}>
+                      {availableDates.length === 0 && <option value="">No data yet</option>}
+                      {availableDates.slice().reverse().map((d) => <option key={`inc-from-${d}`} value={d}>{formatDate(d)}</option>)}
                     </select>
                   </div>
+                  <div className="rv-select">
+                    <span className="rv-sub" style={{ margin: 0 }}>To</span>
+                    <select value={incEnd} onChange={(e) => setIncEnd(e.target.value)} disabled={availableDates.length === 0}>
+                      {availableDates.length === 0 && <option value="">No data yet</option>}
+                      {availableDates.map((d) => <option key={`inc-to-${d}`} value={d}>{formatDate(d)}</option>)}
+                    </select>
+                  </div>
+                  <span className="rv-sub" style={{ margin: 0 }}>
+                    {incStart && incEnd && incStart > incEnd ? 'The start date must be on or before the end date.' : `${incDays.length} day${incDays.length === 1 ? '' : 's'} selected`}
+                  </span>
                 </div>
 
                 <div className="rv-chips">
                   <div className="rv-chip hl"><span>Total cash incentives</span><strong>{peso(incentiveTotals.cash)}</strong></div>
-                  <div className="rv-chip"><span>Individual</span><strong>{peso(incentiveTotals.individual)}</strong></div>
-                  <div className="rv-chip"><span>Captain bonus</span><strong>{peso(incentiveTotals.captain)}</strong></div>
-                  <div className="rv-chip"><span>Rice</span><strong>{incentiveTotals.rice} kg</strong></div>
+                  <div className="rv-chip"><span>Drivers with incentive</span><strong>{incentiveTotals.qualified}</strong></div>
                 </div>
 
                 <p className="rv-note">
-                  <b>Individual</b> (per day, on that day's earnings): {peso(IND_TIERS[0].min, 0)} and above = {IND_TIERS[0].rate * 100}%, {peso(IND_TIERS[1].min, 0)} to {peso(IND_TIERS[0].min - 0.01)} = {IND_TIERS[1].rate * 100}%, below {peso(IND_TIERS[1].min, 0)} = none. <b>Click a driver</b> to see the day-by-day incentive breakdown.{' '}
-                  <b>Captain</b>: ₱{CAPTAIN_PER_MEMBER_DAY} per group member that has a record that day (10 members = ₱100/day, max ₱{CAPTAIN_WEEK_CAP}/week).{' '}
-                  <b>Rice</b>: group members' combined earnings reach ₱{RICE_GROUP_TARGET.toLocaleString()} for the week → captain {RICE_CAPTAIN_KG} kg, members {RICE_MEMBER_KG} kg.
+                  <b>Individual</b> (per day, on that day's earnings): {peso(IND_TIERS[0].min, 0)} and above = {IND_TIERS[0].rate * 100}%, {peso(IND_TIERS[1].min, 0)} to {peso(IND_TIERS[0].min - 0.01)} = {IND_TIERS[1].rate * 100}%, below {peso(IND_TIERS[1].min, 0)} = none. <b>Click a driver</b> to see the day-by-day incentive breakdown.
                 </p>
               </section>
-
-              <section className="rv-card">
-                <div className="rv-panel-head">
-                  <h3><Users size={18} /> {groupForm.id ? 'Edit group' : 'New group'}</h3>
-                  {groupForm.id && <button type="button" onClick={() => setGroupForm(EMPTY_GROUP)} className="rv-link-danger">Cancel edit</button>}
-                </div>
-                <form onSubmit={handleSaveGroup} className="rv-group-form">
-                  <label className="rv-field"><span>Group name</span>
-                    <input type="text" placeholder="e.g. Group 1" value={groupForm.name} onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })} required />
-                  </label>
-                  <label className="rv-field"><span>Team captain</span>
-                    <select className="rv-input-select" value={groupForm.captain} onChange={(e) => setGroupForm({ ...groupForm, captain: e.target.value, members: groupForm.members.filter((m) => m !== e.target.value) })} required>
-                      <option value="">Select captain…</option>
-                      {combinedDirectory.map((d) => <option key={d.sap_id} value={String(d.sap_id)}>{d.sap_id} · {d.full_name}</option>)}
-                    </select>
-                  </label>
-                  <div className="rv-field rv-members">
-                    <span>Members ({groupForm.members.length}/{MAX_MEMBERS})</span>
-                    <input type="search" placeholder="Search drivers to add…" value={memberSearch} onChange={(e) => setMemberSearch(e.target.value)} />
-                    {groupForm.members.length > 0 && (
-                      <div className="rv-sel-chips">
-                        {groupForm.members.map((m) => (
-                          <button type="button" key={m} className="rv-sel-chip" onClick={() => toggleMember(m)} title="Remove">
-                            {combinedDirectory.find((x) => String(x.sap_id) === m)?.full_name || m} <X size={12} />
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <div className="rv-member-list">
-                      {memberChoices.length === 0 ? <p className="rv-empty" style={{ padding: 12 }}>No drivers found.</p> : memberChoices.map((d) => {
-                        const id = String(d.sap_id);
-                        return (
-                          <label key={id} className={`rv-member-row ${groupForm.members.includes(id) ? 'on' : ''}`}>
-                            <input type="checkbox" checked={groupForm.members.includes(id)} onChange={() => toggleMember(id)} />
-                            <span>{d.full_name}</span><small>SAP {id}</small>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                  <button type="submit" className="rv-pill-btn primary rv-form-submit" disabled={savingGroup}>
-                    {savingGroup ? 'Saving...' : groupForm.id ? 'Update group' : <><Plus size={16} /> Add group</>}
-                  </button>
-                </form>
-              </section>
-
-              {groupCards.length > 0 && (
-                <section className="rv-card">
-                  <div className="rv-panel-head"><div><h3>Groups this week</h3><p className="rv-sub">Captain bonus follows who has a record each day · rice target {peso(RICE_GROUP_TARGET, 0)}</p></div></div>
-                  <div className="rv-group-grid">
-                    {groupCards.map((g) => (
-                      <div key={g.id} className={`rv-group ${g.riceOk ? 'ok' : ''}`}>
-                        <div className="rv-group-top">
-                          <strong>{g.name}</strong>
-                          <span>{g.riceOk ? 'Rice qualified' : 'Rice not yet'}</span>
-                        </div>
-                        <small>Captain: <b>{g.captainName}</b> · {g.members.length} members</small>
-                        <div className="rv-days">
-                          {weekDays.map((day, i) => (
-                            <div key={day} className="rv-day">
-                              <small>{weekdayShort(day)}</small>
-                              <b>{g.perDay[i]}</b>
-                              <small>{peso(g.perDay[i] * CAPTAIN_PER_MEMBER_DAY, 0)}</small>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="rv-group-top"><small>Captain bonus</small><strong>{peso(g.bonus)}</strong></div>
-                        <div className="rv-progress"><i style={{ width: `${Math.min(100, (g.total / RICE_GROUP_TARGET) * 100)}%` }} /></div>
-                        <small>{peso(g.total, 0)} of {peso(RICE_GROUP_TARGET, 0)}</small>
-                        <div className="rv-group-actions">
-                          <button type="button" className="rv-edit-btn" onClick={() => handleEditGroup(g.raw)} title="Edit group"><Edit size={14} /></button>
-                          <button type="button" className="rv-edit-btn danger" onClick={() => handleDeleteGroup(g.raw)} title="Delete group"><Trash2 size={14} /></button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              )}
-
-              {groupCards.length === 0 && (
-                <section className="rv-card"><p className="rv-empty">No groups yet. Add a captain and members above to start the group incentives.</p></section>
-              )}
 
               <section className="rv-card rv-table-card">
                 <div className="rv-table-scroll">
                   <table className="rv-table">
                     <thead>
                       <tr>
-                        <th>SAP ID</th><th>Name</th><th>Group</th>
-                        <th className="num">Week Earnings</th><th className="num">Individual</th>
-                        <th className="num">Captain</th><th className="num">Rice</th><th className="num">Cash Total</th>
+                        <th>SAP ID</th><th>Name</th>
+                        <th className="num">Week Earnings</th><th className="num">Incentive</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {incLoading ? <tr><td colSpan="8" className="rv-empty">Calculating...</td></tr> : incentiveRows.length === 0 ? <tr><td colSpan="8" className="rv-empty">No data for this week.</td></tr> : (
+                      {incLoading ? <tr><td colSpan="4" className="rv-empty">Calculating...</td></tr> : incentiveRows.length === 0 ? <tr><td colSpan="4" className="rv-empty">No data for these dates.</td></tr> : (
                         incentiveRows.map((r) => (
                           <tr key={r.sap_id} className="rv-click" onClick={() => setIncBreakdownSap(r.sap_id)}>
                             <td>{r.sap_id}</td>
-                            <td><div className="rv-driver-cell"><strong>{r.full_name}</strong>{r.role === 'Captain' && <span className="rv-badge hp">Captain</span>}</div></td>
-                            <td>{r.group_name || '-'}</td>
+                            <td><div className="rv-driver-cell"><strong>{r.full_name}</strong></div></td>
                             <td className="num">{peso(r.week_earnings)}</td>
-                            <td className="num">{r.individual ? peso(r.individual) : '-'}</td>
-                            <td className="num">{r.captain_bonus ? peso(r.captain_bonus) : '-'}</td>
-                            <td className="num">{r.rice_kg ? `${r.rice_kg} kg` : '-'}</td>
-                            <td className="num"><strong className="text-green">{peso(r.total_cash)}</strong></td>
+                            <td className="num"><strong className="text-green">{r.total_cash ? peso(r.total_cash) : '-'}</strong></td>
                           </tr>
                         ))
                       )}
@@ -2113,7 +1954,6 @@ export default function Dashboard({ session }) {
             </>
           )}
 
-          {/* ===================== KM REPORT (admin) ===== */}
           {activeTab === 'km' && isAdmin && (
             <>
               <section className="rv-card">
@@ -2407,7 +2247,7 @@ export default function Dashboard({ session }) {
                   <button onClick={() => setIncBreakdownSap(null)} className="rv-icon-btn"><X size={18} /></button>
                 </div>
                 <div className="rv-modal-body">
-                  <p className="rv-sub">{incWeekRange}</p>
+                  <p className="rv-sub">{incRangeLabel}</p>
                   <div className="rv-table-scroll" style={{ marginTop: 12 }}>
                     <table className="rv-table">
                       <thead>
