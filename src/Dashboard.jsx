@@ -1174,6 +1174,7 @@ export default function Dashboard({ session }) {
 
   const payrollTotals = useMemo(() => ({
     drivers: payrollData.length,
+    revenue: payrollData.reduce((s, d) => s + d.total_earnings, 0),
     basic: payrollData.reduce((s, d) => s + d.basic, 0),
     basicCa: payrollData.reduce((s, d) => s + d.basic_ca, 0),
     total: payrollData.reduce((s, d) => s + d.total_basic, 0),
@@ -2034,6 +2035,7 @@ export default function Dashboard({ session }) {
 
               <div className="rv-chips">
                 <div className="rv-chip"><span>Drivers</span><strong>{payrollTotals.drivers}</strong></div>
+                <div className="rv-chip" title={`Sum of all driver earnings from ${dateRangeString}`}><span>Total Revenue</span><strong>{peso(payrollTotals.revenue)}</strong></div>
                 <div className="rv-chip"><span>Basic</span><strong>{peso(payrollTotals.basic)}</strong></div>
                 <div className="rv-chip hl"><span>Total Pay</span><strong>{peso(payrollTotals.total)}</strong></div>
                 <div className="rv-chip"><span>Incentives (separate)</span><strong style={{ color: '#b45309' }}>{peso(payrollTotals.incentive)}</strong></div>
