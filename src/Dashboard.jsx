@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef, useMemo, Fragment } from 'react';
 import { supabase } from './supabaseClient';
 import Papa from 'papaparse';
-import { Upload, LogOut, Trash2, RefreshCw, Calendar, Trophy, TrendingDown, TrendingUp, Download, Wallet, UserPlus, Edit, Printer, CheckCircle, Lock, Unlock, X, Home, Users, Gift, Clock } from 'lucide-react';
+import { Upload, LogOut, Trash2, RefreshCw, Calendar, Trophy, TrendingDown, TrendingUp, Download, Wallet, UserPlus, Edit, Printer, CheckCircle, Lock, Unlock, X, Home, Users, Gift, Clock, UserX, UserCheck } from 'lucide-react';
 import './Dashboard.css';
 import './DashboardTabs.css';
 import './DashboardDark.css';
@@ -254,6 +254,9 @@ export default function Dashboard({ session }) {
   const [dailySearch, setDailySearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [dirSearch, setDirSearch] = useState('');
+  const [showResigned, setShowResigned] = useState(false);
+  const [selectedDrivers, setSelectedDrivers] = useState(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   const [newDriver, setNewDriver] = useState(EMPTY_DRIVER);
   const [editingSapId, setEditingSapId] = useState(null);
@@ -290,6 +293,15 @@ export default function Dashboard({ session }) {
   const [kmSearch, setKmSearch] = useState('');
   const [kmOpenDriver, setKmOpenDriver] = useState(null);
 
+  // ===== LOWEST EARNERS REPORT =====
+  const [lowFrom, setLowFrom] = useState('');
+  const [lowTo, setLowTo] = useState('');
+  const [lowLoading, setLowLoading] = useState(false);
+  const [lowData, setLowData] = useState([]);
+  const [lowSearch, setLowSearch] = useState('');
+  const [lowLimit, setLowLimit] = useState(20); // 0 = show all
+  const [lowHideResigned, setLowHideResigned] = useState(true);
+
   const isAdmin = session?.user?.email === 'elen@nemintsco.com';
 
   const TABS = [
@@ -299,6 +311,7 @@ export default function Dashboard({ session }) {
       { id: 'payroll', label: 'Payroll', icon: <Wallet size={20} /> },
       { id: 'incentives', label: 'Incentives', icon: <Gift size={20} /> },
       { id: 'km', label: 'KM Report', icon: <TrendingUp size={20} /> },
+      { id: 'lowest', label: 'Lowest', icon: <TrendingDown size={20} /> },
       { id: 'drivers', label: 'Drivers', icon: <Users size={20} /> },
     ] : []),
   ];
@@ -499,6 +512,41 @@ export default function Dashboard({ session }) {
     }
   };
 
+  // ===== LOWEST EARNERS REPORT: fetch + aggregate per driver =====
+  const fetchLowRange = async (from, to) => {
+    if (!from || !to || from > to) return;
+    setLowLoading(true);
+    const { data, error } = await fetchStatsRange(from, to);
+    if (error) {
+      alert('Failed to load earnings: ' + error.message);
+      setLowData([]);
+      setLowLoading(false);
+      return;
+    }
+    const map = {};
+    (data || []).forEach((r) => {
+      const id = String(r.sap_id).trim();
+      const dir = dirMap.get(id) || {};
+      if (!map[id]) {
+        map[id] = {
+          sap_id: r.sap_id,
+          full_name: dir.full_name || r.full_name || 'Unknown Driver',
+          vehicle_plate: dir.vehicle_plate || r.vehicle_plate || '-',
+          team: r.team || getTeam(r.sap_id),
+          total_pay: 0, total_orders: 0, total_km: 0, days_active: 0, zero_days: 0,
+        };
+      }
+      const pay = Number(r.total_pay || 0);
+      map[id].total_pay += pay;
+      map[id].total_orders += Number(r.orders_count || 0);
+      map[id].total_km += Number(r.distance || 0);
+      map[id].days_active += 1;
+      if (pay === 0) map[id].zero_days += 1;
+    });
+    setLowData(Object.values(map).sort((a, b) => a.total_pay - b.total_pay));
+    setLowLoading(false);
+  };
+
   useEffect(() => { fetchAvailableDates(); fetchDirectory(); }, []);
   useEffect(() => {
     if (!selectedDate) return;
@@ -515,6 +563,17 @@ export default function Dashboard({ session }) {
     setKmFrom(availableDates[availableDates.length - 1]);
     setKmTo(availableDates[0]);
   }, [isAdmin, availableDates]);
+
+  // ===== LOWEST EARNERS REPORT: seed the range + reload when it changes =====
+  useEffect(() => {
+    if (!isAdmin || availableDates.length === 0 || lowFrom || lowTo) return;
+    setLowFrom(availableDates[availableDates.length - 1]);
+    setLowTo(availableDates[0]);
+  }, [isAdmin, availableDates]);
+
+  useEffect(() => {
+    if (isAdmin && lowFrom && lowTo) fetchLowRange(lowFrom, lowTo);
+  }, [lowFrom, lowTo, isAdmin]);
 
   useEffect(() => {
     setCollapsedDays(new Set());
@@ -662,6 +721,55 @@ export default function Dashboard({ session }) {
     else await fetchDirectory();
   };
 
+  // ============ BULK RESIGNED / RESTORE ============
+  const toggleSelectDriver = (sapId) => setSelectedDrivers((prev) => {
+    const key = String(sapId).trim();
+    const n = new Set(prev);
+    n.has(key) ? n.delete(key) : n.add(key);
+    return n;
+  });
+
+  const handleBulkResigned = async (resigned) => {
+    if (!isAdmin) return alert('Access Denied.');
+    const targets = combinedDirectory.filter((d) => selectedDrivers.has(String(d.sap_id).trim()));
+    if (targets.length === 0) return;
+    const msg = resigned
+      ? `Mark ${targets.length} driver${targets.length === 1 ? '' : 's'} as resigned?\n\nThey will be hidden from the driver list. Past payroll, incentive and KM records are kept.`
+      : `Restore ${targets.length} driver${targets.length === 1 ? '' : 's'} as active?`;
+    if (!window.confirm(msg)) return;
+
+    setBulkBusy(true);
+    const rows = targets.map((d) => ({
+      sap_id: String(d.sap_id).trim(),
+      full_name: d.full_name || 'Unknown Driver',
+      phone: d.phone || '',
+      vehicle_plate: d.vehicle_plate || '',
+      cash_advance: Number(d.cash_advance) || 0,
+      coop_share: Number(d.coop_share) || 0,
+      other_deductions: Number(d.other_deductions) || 0,
+      sss: Number(d.sss) || 0,
+      pagibig: Number(d.pagibig) || 0,
+      philhealth: Number(d.philhealth) || 0,
+      sss_loan: Number(d.sss_loan) || 0,
+      pagibig_loan: Number(d.pagibig_loan) || 0,
+      resigned,
+    }));
+
+    for (let i = 0; i < rows.length; i += 200) {
+      const { error } = await supabase.from('driver_directory').upsert(rows.slice(i, i + 200), { onConflict: 'sap_id' });
+      if (error) {
+        alert('Could not update drivers: ' + error.message);
+        setBulkBusy(false);
+        await fetchDirectory();
+        return;
+      }
+    }
+    setSelectedDrivers(new Set());
+    await fetchDirectory();
+    setBulkBusy(false);
+    alert(`✅ ${rows.length} driver${rows.length === 1 ? '' : 's'} ${resigned ? 'marked as resigned' : 'restored'}.`);
+  };
+
   // ============ DELETE ALL DATA ============
   const handleDeleteAll = async () => {
     if (!isAdmin) return alert('Access Denied.');
@@ -682,6 +790,7 @@ export default function Dashboard({ session }) {
     setDrivers([]); setPayrollDrivers([]); setIncDrivers([]); setBrackets({}); setAvailableDates([]);
     setSelectedDate(''); setStartDate(''); setEndDate(''); setIncStart(''); setIncEnd('');
     setKmData([]); setKmFrom(''); setKmTo('');
+    setLowData([]); setLowFrom(''); setLowTo('');
     handleCancelEdit();
     await fetchDirectory();
     setConfirmText(''); setWipeDirectory(false); setDeletingAll(false);
@@ -914,6 +1023,11 @@ export default function Dashboard({ session }) {
         const kmStillValid = remaining.some((d) => d >= kmFrom && d <= kmTo);
         if (!kmStillValid) { setKmFrom(remaining[remaining.length - 1] || ''); setKmTo(remaining[0] || ''); setKmData([]); }
         else fetchKmRange(kmFrom, kmTo);
+      }
+      if (lowFrom || lowTo) {
+        const lowStillValid = remaining.some((d) => d >= lowFrom && d <= lowTo);
+        if (!lowStillValid) { setLowFrom(remaining[remaining.length - 1] || ''); setLowTo(remaining[0] || ''); setLowData([]); }
+        else fetchLowRange(lowFrom, lowTo);
       }
       setBreakdownSap(null);
 
@@ -1176,6 +1290,37 @@ export default function Dashboard({ session }) {
     );
   }, [kmData, kmSearch]);
 
+  // ===== LOWEST EARNERS REPORT: filtered view + totals =====
+  // drivers marked as resigned in the directory get flagged (and can be hidden)
+  const lowPool = useMemo(() => {
+    const flagged = lowData.map((d) => ({ ...d, resigned: !!dirMap.get(String(d.sap_id).trim())?.resigned }));
+    return lowHideResigned ? flagged.filter((d) => !d.resigned) : flagged;
+  }, [lowData, dirMap, lowHideResigned]);
+
+  const lowView = useMemo(() => {
+    const q = lowSearch.trim().toLowerCase();
+    if (q) {
+      return lowPool.filter((d) =>
+        String(d.full_name || '').toLowerCase().includes(q) ||
+        String(d.sap_id || '').toLowerCase().includes(q) ||
+        String(d.vehicle_plate || '').toLowerCase().includes(q));
+    }
+    return lowLimit ? lowPool.slice(0, lowLimit) : lowPool;
+  }, [lowPool, lowSearch, lowLimit]);
+
+  // summary covers exactly the drivers currently listed
+  const lowTotals = useMemo(() => {
+    const total = lowView.reduce((s, d) => s + d.total_pay, 0);
+    return {
+      drivers: lowView.length,
+      total,
+      avg: lowView.length ? total / lowView.length : 0,
+      orders: lowView.reduce((s, d) => s + d.total_orders, 0),
+      km: lowView.reduce((s, d) => s + d.total_km, 0),
+      zeroDays: lowView.reduce((s, d) => s + d.zero_days, 0),
+    };
+  }, [lowView]);
+
   // ============ EXPORT ============
   const downloadCSV = (rows, filename) => {
     const blob = new Blob([Papa.unparse(rows)], { type: 'text/csv;charset=utf-8;' });
@@ -1275,6 +1420,42 @@ export default function Dashboard({ session }) {
       'Period To': kmTo,
     });
     downloadCSV(rows, `KM_Report_${kmFrom}_to_${kmTo}.csv`);
+  };
+
+  // ===== LOWEST EARNERS REPORT: export =====
+  const handleExportLow = () => {
+    if (lowView.length === 0) return alert('No data to export.');
+    const rows = lowView.map((d, i) => ({
+      'Rank': i + 1,
+      'SAP ID': d.sap_id,
+      'Name': d.full_name + (d.resigned ? ' (resigned)' : ''),
+      'Plate': d.vehicle_plate,
+      'Team': d.team,
+      'Days Active': d.days_active,
+      'Zero-Earning Days': d.zero_days,
+      'Total Orders': d.total_orders,
+      'Total KM': d.total_km.toFixed(2),
+      'Total Earnings': d.total_pay.toFixed(2),
+      'Avg Earnings/Day': (d.total_pay / (d.days_active || 1)).toFixed(2),
+      'Period From': lowFrom,
+      'Period To': lowTo,
+    }));
+    rows.push({
+      'Rank': '',
+      'SAP ID': 'TOTAL',
+      'Name': `${lowTotals.drivers} drivers`,
+      'Plate': '',
+      'Team': '',
+      'Days Active': '',
+      'Zero-Earning Days': lowTotals.zeroDays,
+      'Total Orders': lowTotals.orders,
+      'Total KM': lowTotals.km.toFixed(2),
+      'Total Earnings': lowTotals.total.toFixed(2),
+      'Avg Earnings/Day': '',
+      'Period From': lowFrom,
+      'Period To': lowTo,
+    });
+    downloadCSV(rows, `Lowest_Earners_${lowFrom}_to_${lowTo}.csv`);
   };
 
   // ============ PRINT PAYSLIPS ============
@@ -1473,15 +1654,30 @@ export default function Dashboard({ session }) {
     });
   }, [drivers, dailySearch, statusFilter]);
 
+  const resignedCount = useMemo(() => combinedDirectory.filter((d) => d.resigned).length, [combinedDirectory]);
+
   const filteredDirectory = useMemo(() => {
     const q = dirSearch.trim().toLowerCase();
-    if (!q) return combinedDirectory;
-    return combinedDirectory.filter((d) =>
-      String(d.full_name || '').toLowerCase().includes(q) ||
-      String(d.sap_id || '').toLowerCase().includes(q) ||
-      String(d.vehicle_plate || '').toLowerCase().includes(q)
-    );
-  }, [combinedDirectory, dirSearch]);
+    return combinedDirectory.filter((d) => {
+      if (d.resigned && !showResigned) return false;
+      if (!q) return true;
+      return (
+        String(d.full_name || '').toLowerCase().includes(q) ||
+        String(d.sap_id || '').toLowerCase().includes(q) ||
+        String(d.vehicle_plate || '').toLowerCase().includes(q)
+      );
+    });
+  }, [combinedDirectory, dirSearch, showResigned]);
+
+  const allVisibleSelected = filteredDirectory.length > 0 && filteredDirectory.every((d) => selectedDrivers.has(String(d.sap_id).trim()));
+  const toggleSelectAllVisible = () => setSelectedDrivers((prev) => {
+    const n = new Set(prev);
+    if (allVisibleSelected) filteredDirectory.forEach((d) => n.delete(String(d.sap_id).trim()));
+    else filteredDirectory.forEach((d) => n.add(String(d.sap_id).trim()));
+    return n;
+  });
+  const selectedResignedCount = combinedDirectory.filter((d) => selectedDrivers.has(String(d.sap_id).trim()) && d.resigned).length;
+  const selectedActiveCount = selectedDrivers.size - selectedResignedCount;
 
   // ---------- view helpers ----------
   const rawName = (session?.user?.email || 'there').split('@')[0];
@@ -2096,6 +2292,130 @@ export default function Dashboard({ session }) {
             </>
           )}
 
+          {/* ===================== LOWEST EARNERS (admin) ===================== */}
+          {activeTab === 'lowest' && isAdmin && (
+            <>
+              <section className="rv-card">
+                <div className="rv-panel-head">
+                  <div>
+                    <h3><TrendingDown size={18} /> Lowest Earners</h3>
+                    <p className="rv-sub">
+                      {lowFrom && lowTo ? `${formatDate(lowFrom)} - ${formatDate(lowTo)}` : 'Select a date range'} · showing {lowView.length} of {lowPool.length} drivers
+                    </p>
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button onClick={() => fetchLowRange(lowFrom, lowTo)} className="rv-pill-btn" disabled={!lowFrom || !lowTo || lowLoading}>
+                      <RefreshCw size={16} /> {lowLoading ? 'Loading...' : 'Refresh'}
+                    </button>
+                    <button onClick={handleExportLow} className="rv-pill-btn primary" disabled={lowView.length === 0}>
+                      <Download size={16} /> Export
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rv-payroll-controls">
+                  <div className="rv-select">
+                    <span className="rv-sub" style={{ margin: 0 }}>From</span>
+                    <select value={lowFrom} onChange={(e) => setLowFrom(e.target.value)}>
+                      <option value="">Select start date</option>
+                      {availableDates.slice().reverse().map((d) => <option key={`low-from-${d}`} value={d}>{formatDate(d)}</option>)}
+                    </select>
+                  </div>
+                  <div className="rv-select">
+                    <span className="rv-sub" style={{ margin: 0 }}>To</span>
+                    <select value={lowTo} onChange={(e) => setLowTo(e.target.value)}>
+                      <option value="">Select end date</option>
+                      {availableDates.map((d) => <option key={`low-to-${d}`} value={d}>{formatDate(d)}</option>)}
+                    </select>
+                  </div>
+                  <div className="rv-select">
+                    <span className="rv-sub" style={{ margin: 0 }}>Show</span>
+                    <select value={lowLimit} onChange={(e) => setLowLimit(Number(e.target.value))}>
+                      <option value={10}>Lowest 10</option>
+                      <option value={20}>Lowest 20</option>
+                      <option value={50}>Lowest 50</option>
+                      <option value={0}>All drivers</option>
+                    </select>
+                  </div>
+                  <input
+                    type="search"
+                    className="rv-search"
+                    placeholder="Search name, SAP ID or plate…"
+                    value={lowSearch}
+                    onChange={(e) => setLowSearch(e.target.value)}
+                  />
+                  <label className="rv-check" style={{ margin: 0 }}>
+                    <input type="checkbox" checked={lowHideResigned} onChange={(e) => setLowHideResigned(e.target.checked)} />
+                    <span>Hide resigned</span>
+                  </label>
+                </div>
+                {lowFrom && lowTo && lowFrom > lowTo && <p className="rv-note"><b>The start date must be on or before the end date.</b></p>}
+
+                <div className="rv-chips">
+                  <div className="rv-chip"><span>Drivers listed</span><strong>{lowTotals.drivers}</strong></div>
+                  <div className="rv-chip hl"><span>Total Earnings</span><strong>{peso(lowTotals.total)}</strong></div>
+                  <div className="rv-chip"><span>Avg / Driver</span><strong>{peso(lowTotals.avg)}</strong></div>
+                  <div className="rv-chip"><span>Total Orders</span><strong>{lowTotals.orders.toLocaleString()}</strong></div>
+                  <div className="rv-chip"><span>Total KM</span><strong>{lowTotals.km.toLocaleString('en-PH', { maximumFractionDigits: 2 })} km</strong></div>
+                  <div className="rv-chip"><span>Zero-earning days</span><strong>{lowTotals.zeroDays}</strong></div>
+                </div>
+
+                <p className="rv-note">
+                  Drivers are ranked by <b>total earnings</b> across the selected dates, lowest first. The summary and the export cover only the drivers currently listed.
+                  Resigned drivers are hidden by default; untick "Hide resigned" to list them with a Resigned tag. Search ignores the "Show" limit. <b>Click a driver</b> for the day-by-day breakdown.
+                </p>
+              </section>
+
+              <section className="rv-card rv-table-card">
+                <div className="rv-table-scroll">
+                  <table className="rv-table">
+                    <thead>
+                      <tr>
+                        <th>Rank</th><th>SAP ID</th><th>Name</th><th>Team</th><th>Plate</th>
+                        <th className="num">Days Active</th>
+                        <th className="num">Zero Days</th>
+                        <th className="num">Orders</th>
+                        <th className="num">KM</th>
+                        <th className="num">Earnings</th>
+                        <th className="num">Avg / Day</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lowLoading ? (
+                        <tr><td colSpan="11" className="rv-empty">Loading earnings...</td></tr>
+                      ) : lowView.length === 0 ? (
+                        <tr><td colSpan="11" className="rv-empty">{lowPool.length === 0 ? 'No data for this date range.' : 'No drivers match your search.'}</td></tr>
+                      ) : (
+                        lowView.map((d, i) => (
+                          <tr
+                            key={d.sap_id}
+                            className="rv-click"
+                            onClick={() => {
+                              if (lowFrom && lowTo) { setStartDate(lowFrom); setEndDate(lowTo); }
+                              setBreakdownSap(d.sap_id);
+                            }}
+                          >
+                            <td><span className="rv-km-rank">{i + 1}</span></td>
+                            <td>{d.sap_id}</td>
+                            <td><div className="rv-driver-cell"><strong>{d.full_name}</strong>{d.resigned && <span className="rv-badge lp" style={{ padding: '2px 10px', fontSize: 11 }}>Resigned</span>}</div></td>
+                            <td>{d.team}</td>
+                            <td>{d.vehicle_plate}</td>
+                            <td className="num">{d.days_active}</td>
+                            <td className="num" style={d.zero_days > 0 ? { color: 'var(--red)' } : undefined}>{d.zero_days}</td>
+                            <td className="num">{d.total_orders}</td>
+                            <td className="num">{d.total_km.toFixed(2)} km</td>
+                            <td className="num"><strong style={d.total_pay === 0 ? { color: 'var(--red)' } : undefined}>{peso(d.total_pay)}</strong></td>
+                            <td className="num">{peso(d.total_pay / (d.days_active || 1))}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </>
+          )}
+
           {/* ===================== DRIVERS (admin) ===================== */}
           {activeTab === 'drivers' && isAdmin && (
             <>
@@ -2127,25 +2447,65 @@ export default function Dashboard({ session }) {
 
               <section className="rv-card">
                 <div className="rv-panel-head">
-                  <div><h3>Registered Drivers</h3><p className="rv-sub">{filteredDirectory.length} of {combinedDirectory.length} drivers</p></div>
-                  <input type="search" className="rv-search" placeholder="Search name, SAP ID or plate…" value={dirSearch} onChange={(e) => setDirSearch(e.target.value)} />
+                  <div>
+                    <h3>Registered Drivers</h3>
+                    <p className="rv-sub">{filteredDirectory.length} shown · {resignedCount} resigned · {combinedDirectory.length} total</p>
+                  </div>
+                  <div className="rv-panel-tools">
+                    <label className="rv-check" style={{ margin: 0 }}>
+                      <input type="checkbox" checked={showResigned} onChange={(e) => setShowResigned(e.target.checked)} />
+                      <span>Show resigned</span>
+                    </label>
+                    <input type="search" className="rv-search" placeholder="Search name, SAP ID or plate…" value={dirSearch} onChange={(e) => setDirSearch(e.target.value)} />
+                  </div>
                 </div>
+
+                <div className="rv-panel-tools" style={{ marginBottom: 12 }}>
+                  <label className="rv-check" style={{ margin: 0 }}>
+                    <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAllVisible} disabled={filteredDirectory.length === 0} />
+                    <span>Select all shown</span>
+                  </label>
+                  <span className="rv-sub" style={{ margin: 0 }}>{selectedDrivers.size} selected</span>
+                  <button type="button" className="rv-pill-btn rv-danger-btn" onClick={() => handleBulkResigned(true)} disabled={bulkBusy || selectedActiveCount === 0}>
+                    <UserX size={16} /> {bulkBusy ? 'Saving...' : `Mark resigned (${selectedActiveCount})`}
+                  </button>
+                  <button type="button" className="rv-pill-btn" onClick={() => handleBulkResigned(false)} disabled={bulkBusy || selectedResignedCount === 0}>
+                    <UserCheck size={16} /> Restore ({selectedResignedCount})
+                  </button>
+                  <button type="button" className="rv-pill-btn" onClick={() => setSelectedDrivers(new Set())} disabled={selectedDrivers.size === 0}>Clear</button>
+                </div>
+
                 {filteredDirectory.length === 0 ? <p className="rv-empty">{combinedDirectory.length === 0 ? 'No drivers registered yet.' : 'No drivers match your search.'}</p> : (
                   <div className="rv-dir-grid">
-                    {filteredDirectory.map((d) => (
-                      <div key={d.sap_id} className={`rv-dir-item ${editingSapId === d.sap_id ? 'editing' : ''}`}>
-                        <span className="rv-dir-avatar">{String(d.full_name || d.sap_id).charAt(0).toUpperCase()}</span>
-                        <div className="rv-dir-info">
-                          <strong>{d.full_name}</strong>
-                          <small>SAP {d.sap_id} · {d.vehicle_plate || 'No plate'}</small>
-                          <small style={{ color: 'var(--red)' }}>Deductions: ₱{(Number(d.cash_advance) || 0) + (Number(d.coop_share) || 0) + (Number(d.sss) || 0) + (Number(d.pagibig) || 0) + (Number(d.philhealth) || 0) + (Number(d.sss_loan) || 0) + (Number(d.pagibig_loan) || 0) + (Number(d.other_deductions) || 0)}</small>
+                    {filteredDirectory.map((d) => {
+                      const key = String(d.sap_id).trim();
+                      const checked = selectedDrivers.has(key);
+                      return (
+                        <div
+                          key={d.sap_id}
+                          className={`rv-dir-item ${editingSapId === d.sap_id ? 'editing' : ''}`}
+                          style={{ ...(d.resigned ? { opacity: 0.55 } : {}), ...(checked ? { borderColor: 'var(--coral)' } : {}) }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSelectDriver(d.sap_id)}
+                            aria-label={`Select ${d.full_name}`}
+                            style={{ width: 18, height: 18, accentColor: 'var(--coral)', cursor: 'pointer', flexShrink: 0 }}
+                          />
+                          <span className="rv-dir-avatar">{String(d.full_name || d.sap_id).charAt(0).toUpperCase()}</span>
+                          <div className="rv-dir-info">
+                            <strong>{d.full_name}{d.resigned ? ' (resigned)' : ''}</strong>
+                            <small>SAP {d.sap_id} · {d.vehicle_plate || 'No plate'}</small>
+                            <small style={{ color: 'var(--red)' }}>Deductions: ₱{(Number(d.cash_advance) || 0) + (Number(d.coop_share) || 0) + (Number(d.sss) || 0) + (Number(d.pagibig) || 0) + (Number(d.philhealth) || 0) + (Number(d.sss_loan) || 0) + (Number(d.pagibig_loan) || 0) + (Number(d.other_deductions) || 0)}</small>
+                          </div>
+                          <div className="rv-dir-actions">
+                            <button type="button" className="rv-edit-btn" title="Edit" onClick={() => handleEditClick(d.sap_id, d.full_name, d.vehicle_plate)}><Edit size={15} /></button>
+                            <button type="button" className="rv-edit-btn danger" title="Delete from directory" onClick={() => handleDeleteDriver(d.sap_id, d.full_name)}><Trash2 size={15} /></button>
+                          </div>
                         </div>
-                        <div className="rv-dir-actions">
-                          <button type="button" className="rv-edit-btn" onClick={() => handleEditClick(d.sap_id, d.full_name, d.vehicle_plate)}><Edit size={15} /></button>
-                          <button type="button" className="rv-edit-btn danger" onClick={() => handleDeleteDriver(d.sap_id, d.full_name)}><Trash2 size={15} /></button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
