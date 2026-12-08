@@ -6,6 +6,7 @@ import './Dashboard.css';
 import './DashboardTabs.css';
 import './DashboardDark.css';
 import './DashboardPayIncentives.css';
+import './DashboardGlass.css';
 
 const peso = (n, d = 2) =>
   `₱${Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: d, maximumFractionDigits: d })}`;
@@ -40,6 +41,7 @@ const suggestBracket = (earnings) => {
 const IND_TIERS = [
   { min: 4000, rate: 0.10 },
   { min: 3000, rate: 0.05 },
+  { min: 2200, rate: 0.03 },
 ];
 
 const individualRate = (earnings) => {
@@ -2121,7 +2123,7 @@ export default function Dashboard({ session }) {
                 </div>
 
                 <p className="rv-note">
-                  <b>Individual</b> (per day, on that day's earnings): {peso(IND_TIERS[0].min, 0)} and above = {IND_TIERS[0].rate * 100}%, {peso(IND_TIERS[1].min, 0)} to {peso(IND_TIERS[0].min - 0.01)} = {IND_TIERS[1].rate * 100}%, below {peso(IND_TIERS[1].min, 0)} = none. <b>Click a driver</b> to see the day-by-day incentive breakdown.
+                  <b>Individual</b> (per day, on that day's earnings): {peso(IND_TIERS[0].min, 0)} and above = {IND_TIERS[0].rate * 100}%, {peso(IND_TIERS[1].min, 0)} to {peso(IND_TIERS[0].min - 0.01)} = {IND_TIERS[1].rate * 100}%, {peso(IND_TIERS[2].min, 0)} to {peso(IND_TIERS[1].min - 0.01)} = {IND_TIERS[2].rate * 100}%, below {peso(IND_TIERS[2].min, 0)} = none. <b>Click a driver</b> to see the day-by-day incentive breakdown.
                 </p>
               </section>
 

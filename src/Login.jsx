@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { supabase } from './supabaseClient';
 import './Login.css';
+import './LoginGlass.css';
 
 const STEPS = [
   { n: 1, text: 'Log in to your account' },

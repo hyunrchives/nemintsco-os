@@ -1,0 +1,35 @@
+/* LoginGlass.css: import AFTER your existing login stylesheet */
+@import url('https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap');
+
+.lg-page {
+  --accent: #1e86ff; --accent-hover: #3d97ff;
+  --muted: rgba(255,255,255,.65); --line: rgba(255,255,255,.12);
+  --field: rgba(8,22,28,.45);
+  font-family: 'Urbanist', system-ui, sans-serif;
+  background:
+    radial-gradient(50% 60% at 8% 10%, rgba(18,110,100,.85), transparent 70%),
+    radial-gradient(45% 55% at 95% 15%, rgba(120,82,56,.7), transparent 70%),
+    linear-gradient(180deg, #0d3b3c 0%, #1d3335 62%, #4a3328 62.2%, #241a16 100%);
+}
+.lg-page .lg-card {
+  background: rgba(150,160,162,.28); border: 1px solid var(--line); border-radius: 28px;
+  backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+  box-shadow: 0 30px 80px rgba(0,0,0,.45);
+}
+.lg-page .lg-hero, .lg-page .lg-form-wrap {
+  background: rgba(14,32,40,.55); border: 1px solid var(--line); border-radius: 20px;
+}
+.lg-page .lg-hero {
+  background: linear-gradient(150deg, rgba(30,134,255,.35), rgba(14,32,40,.65) 55%);
+}
+.lg-page .lg-brand-mark { background: var(--accent); color: #fff; }
+.lg-page .lg-chip { background: rgba(255,255,255,.16); }
+.lg-page .lg-steps li { background: rgba(255,255,255,.08); border-radius: 18px; box-shadow: none; }
+.lg-page .lg-steps li.active { background: rgba(30,134,255,.28); border-color: rgba(30,134,255,.7); }
+.lg-page .lg-steps li.active .lg-step-num { background: var(--accent); border-color: var(--accent); color: #fff; }
+.lg-page .lg-field input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(30,134,255,.25); }
+.lg-page .lg-field input::placeholder { color: rgba(255,255,255,.45); }
+.lg-page .lg-field input:-webkit-autofill { box-shadow: 0 0 0 100px #12272f inset; }
+.lg-page .lg-btn { color: #fff; box-shadow: 0 8px 20px rgba(30,134,255,.35); }
+.lg-page .lg-eye:focus-visible { outline-color: var(--accent); }
+.lg-page .lg-btn:focus-visible { outline-color: rgba(30,134,255,.6); }

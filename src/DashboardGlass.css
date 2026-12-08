@@ -1,0 +1,111 @@
+/* DashboardGlass.css: import LAST, after DashboardPayIncentives.css */
+@import url('https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700&display=swap');
+
+.rv-page {
+  --ink: #fff; --muted: rgba(255,255,255,.62); --blue: #1e86ff; --red: #ff7b72;
+  --glass-line: rgba(255,255,255,.1); --line: var(--glass-line);
+  --tile: rgba(14,32,40,.55); --panel: var(--tile); --panel-2: rgba(255,255,255,.18);
+  --blue-900: #1e86ff; --blue-700: #1e86ff;
+  color: var(--ink); color-scheme: dark;
+  font-family: 'Urbanist', system-ui, sans-serif;
+  /* For a room photo, put room.jpg in /public and add url('/room.jpg') as the last layer */
+  background:
+    radial-gradient(50% 60% at 8% 10%, rgba(18,110,100,.85), transparent 70%),
+    radial-gradient(45% 55% at 95% 15%, rgba(120,82,56,.7), transparent 70%),
+    linear-gradient(180deg, #0d3b3c 0%, #1d3335 62%, #4a3328 62.2%, #241a16 100%) fixed;
+}
+
+/* Floating glass window */
+.rv-page .rv-frame {
+  background: rgba(150,160,162,.28); border: 1px solid var(--glass-line);
+  backdrop-filter: blur(28px); -webkit-backdrop-filter: blur(28px);
+  border-radius: 28px; box-shadow: 0 30px 80px rgba(0,0,0,.45); overflow: visible;
+}
+
+/* Cards and tiles */
+.rv-page .rv-card, .rv-page .rv-earnings, .rv-page .rv-team, .rv-page .rv-status,
+.rv-page .rv-top-earners, .rv-page .rv-chip, .rv-page .rv-dir-item {
+  background: var(--tile); border: 1px solid var(--glass-line);
+  border-radius: 18px; box-shadow: 0 8px 24px rgba(0,0,0,.18); color: var(--ink);
+}
+.rv-page .rv-earnings, .rv-page .rv-chip.hl {
+  background: linear-gradient(135deg, rgba(30,134,255,.5), rgba(14,32,48,.7));
+}
+.rv-page .rv-earnings::after { display: none; }
+.rv-page .rv-top-earners li:first-child {
+  margin: 0; border-radius: 16px; background: rgba(30,134,255,.22); border-color: rgba(30,134,255,.5);
+}
+
+/* Blue active pills, grey inactive pills */
+.rv-page .rv-pill-btn, .rv-page .rv-select, .rv-page .rv-icon-btn,
+.rv-page .rv-clock, .rv-page .rv-filter button {
+  background: rgba(255,255,255,.16); border: 1px solid var(--glass-line); color: var(--ink);
+}
+.rv-page .rv-pill-btn.primary, .rv-page .rv-filter button.active {
+  background: var(--blue); border-color: var(--blue); color: #fff; box-shadow: 0 6px 18px rgba(30,134,255,.35);
+}
+.rv-page .rv-select { color: #fff; }
+.rv-page .rv-select select option, .rv-page .rv-mini-select option { background: #12272f; color: #fff; }
+.rv-page .rv-search, .rv-page .rv-field input, .rv-page .rv-mini-select, .rv-page .rv-mini-input {
+  background: rgba(8,22,28,.45); border: 1px solid var(--glass-line); color: #fff; border-radius: 999px;
+}
+.rv-page .rv-search:focus, .rv-page .rv-field input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(30,134,255,.25); }
+.rv-page .rv-filter { background: transparent; }
+.rv-page .rv-edit-btn:hover { background: var(--blue); color: #fff; }
+.rv-page .rv-admin { background: var(--blue); color: #fff; }
+.rv-page .rv-note { background: rgba(255,255,255,.08); }
+
+/* Accents */
+.rv-page .rv-ring-seg.a, .rv-page .rv-ring-seg.b { filter: drop-shadow(0 0 4px rgba(30,134,255,.5)); }
+.rv-page .rv-ring-seg.a { stroke: var(--blue); }
+.rv-page .rv-ring-seg.b { stroke: #8cc4ff; }
+.rv-page .rv-legend i.a, .rv-page .rv-bar-fill.hp, .rv-page .rv-pill-bar.p1 { background: var(--blue); color: #fff; }
+.rv-page .rv-legend i.b, .rv-page .rv-bar-fill.mp { background: #8cc4ff; }
+.rv-page .text-green, .rv-page .rv-top-earners .amount { color: #8cc4ff; }
+
+/* Tables (also removes the white header bar) */
+.rv-page th { background: transparent; color: var(--muted); border: none; }
+.rv-page td { border: none; }
+.rv-page .rv-table td { background: rgba(255,255,255,.07); }
+.rv-page .rv-table tbody tr:hover td { background: rgba(255,255,255,.14); }
+.rv-page .rv-table tr.row-hp td { background: rgba(30,134,255,.16); }
+.rv-page .rv-table tr.row-zombie td { background: rgba(255,123,114,.15); }
+.rv-page .rv-table td:first-child { border-radius: 14px 0 0 14px; }
+.rv-page .rv-table td:last-child { border-radius: 0 14px 14px 0; }
+
+/* Dark glass popups */
+.rv-page .rv-modal {
+  --ink: #fff; --muted: rgba(255,255,255,.62); color: #fff;
+  background: #17323a; border: 1px solid var(--glass-line); border-radius: 24px;
+}
+.rv-page .rv-modal-head { background: #17323a; border-color: var(--glass-line); }
+.rv-page .rv-modal .rv-table td { background: rgba(255,255,255,.08); }
+.rv-page .rv-modal .rv-pill-btn:not(.primary) { background: rgba(255,255,255,.16); color: #fff; border-color: var(--glass-line); }
+.rv-page .rv-modal .rv-edit-btn { background: rgba(255,255,255,.14); color: #fff; }
+
+/* Desktop: floating icon rail on the left edge */
+@media (min-width: 701px) {
+  .rv-page { padding: 32px 32px 32px 60px; }
+  .rv-page .rv-side {
+    position: sticky; top: 12vh; align-self: flex-start; z-index: 5;
+    width: 56px; margin-left: -28px; padding: 12px 0; gap: 10px;
+    background: rgba(120,140,140,.55); border: 1px solid var(--glass-line); border-radius: 999px;
+    backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  }
+  .rv-page .rv-side-brand, .rv-page .rv-side-user { display: none; }
+  .rv-page .rv-side nav { margin: 0; gap: 6px; }
+  .rv-page .rv-side-btn { width: 42px; height: 42px; color: #fff; }
+  .rv-page .rv-side-btn.active { background: rgba(255,255,255,.28); color: #fff; box-shadow: none; }
+  .rv-page .rv-main { padding: 28px 28px 28px 24px; }
+}
+@media (max-width: 700px) {
+  .rv-page { padding: 0; }
+  .rv-page .rv-frame { border-radius: 0; }
+}
+
+/* Readable status rows: remove the light row colors from Dashboard.css */
+.rv-page .rv-table tr.row-hp, .rv-page .rv-table tr.row-mp,
+.rv-page .rv-table tr.row-lp, .rv-page .rv-table tr.row-zombie { background: transparent; }
+.rv-page .rv-table tr.row-mp td { background: rgba(240,169,58,.14); }
+.rv-page .rv-table tr.row-lp td { background: rgba(255,255,255,.07); }
+.rv-page .rv-table tbody tr[class*="row-"]:hover td { background: rgba(255,255,255,.18); }
