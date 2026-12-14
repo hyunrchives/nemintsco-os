@@ -115,7 +115,7 @@ const buildPayslipSectionHtml = (driver, dayRows, dateRangeString, periodStatus,
         </div>
       </div>
       <div class="zone deduct">
-        <div class="row"><span>Cash Balance</span><b>-${money(driver.prev_ca + driver.partial_ca)}</b></div>
+        ${driver.partial_ca > 0 ? `<div class="row"><span>Cash Balance</span><b>-${money(driver.partial_ca)}</b></div>` : ''}
         ${driver.sss > 0 ? `<div class="row"><span>SSS</span><b>-${money(driver.sss)}</b></div>` : ''}
         ${driver.pagibig > 0 ? `<div class="row"><span>Pag-Ibig</span><b>-${money(driver.pagibig)}</b></div>` : ''}
         ${driver.philhealth > 0 ? `<div class="row"><span>Philhealth</span><b>-${money(driver.philhealth)}</b></div>` : ''}
@@ -1083,7 +1083,6 @@ export default function Dashboard({ session }) {
   }, [drivers]);
 
   // ============ PAYROLL ============
-  const prevPeriod = getPrevPeriod(startDate, endDate);
 
   const bracketFor = (sapId, date, earnings) => {
     const saved = brackets[`${sapId}__${date}`];
@@ -1154,16 +1153,9 @@ export default function Dashboard({ session }) {
       if (d.vehicle_plate) r.plate_number = d.vehicle_plate;
     });
 
-    if (prevPeriod) {
-      Object.values(brackets).forEach((b) => {
-        if (b.order_date >= prevPeriod[0] && b.order_date <= prevPeriod[1] && Number(b.charge_ca) > 0) {
-          ensure(b.sap_id).prev_ca += Number(b.charge_ca);
-        }
-      });
-    }
 
     return Object.values(rows).map((r) => {
-      const deductions = r.prev_ca + r.partial_ca + r.coop_share + r.other_deductions + r.sss + r.pagibig + r.philhealth + r.sss_loan + r.pagibig_loan;
+      const deductions = r.partial_ca + r.coop_share + r.other_deductions + r.sss + r.pagibig + r.philhealth + r.sss_loan + r.pagibig_loan;
       return {
         ...r,
         total_earnings: round2(r.total_earnings), basic: round2(r.basic), basic_ca: round2(r.basic_ca),
@@ -1200,7 +1192,6 @@ export default function Dashboard({ session }) {
   }, [payrollData, payrollSearch]);
 
   const dateRangeString = startDate && endDate ? `${formatDate(startDate)} - ${formatDate(endDate)}` : 'Select Dates';
-  const prevRangeString = prevPeriod ? `${formatDate(prevPeriod[0])} - ${formatDate(prevPeriod[1])}` : '';
 
   // ============ INCENTIVES ============
   const incDays = useMemo(() => {
@@ -1343,12 +1334,9 @@ export default function Dashboard({ session }) {
 
     'Total Earnings': pos(d.total_earnings),
     'BASIC': pos(d.basic),
-    'ALLOWABLE CA (not in Net Pay)': pos(d.basic_ca),
     'TOTAL PAY (+)': pos(d.total_basic),
 
-    'CA - Prev Period (-)': neg(d.prev_ca),
     'CA - Partial Payment (-)': neg(d.partial_ca),
-    'CASH ADVANCE TOTAL (-)': neg(d.prev_ca + d.partial_ca),
     'COOP SHARE (-)': neg(d.coop_share),
     'SSS (-)': neg(d.sss),
     'Pag-Ibig (-)': neg(d.pagibig),
@@ -1562,7 +1550,6 @@ export default function Dashboard({ session }) {
           const key = b?.bracket || suggestBracket(d.total_pay) || 'none';
           const preset = BRACKETS.find((x) => x.key === key);
           const basic = b ? Number(b.basic_rate || 0) : (preset?.basic || 0);
-          const ca = b ? Number(b.charge_ca || 0) : (preset?.ca || 0);
           return {
             'Date': d.order_date,
             'SAP ID': d.sap_id,
@@ -1575,7 +1562,6 @@ export default function Dashboard({ session }) {
             'Status': d.status,
             'Bracket': bracketLabel(key),
             'Basic': basic.toFixed(2),
-            'Allowable CA': ca.toFixed(2),
             'Pay': round2(basic).toFixed(2),
             'Bracket Source': b ? 'Saved' : (key === 'none' ? 'None' : 'Auto'),
           };
@@ -2046,7 +2032,7 @@ export default function Dashboard({ session }) {
 
               <p className="rv-note">
                 Totals add up the brackets you set in Daily Breakdown. {unsetDays > 0 ? <b>{unsetDays} driver-days in this period have no bracket yet. </b> : null}
-                Deductions = CA charged last period{prevRangeString ? ` (${prevRangeString})` : ''} in full + partial payment of older balance + Coop + SSS + Pag-Ibig + Philhealth + Loans. Click a driver for the day-by-day breakdown. <b>Incentives are shown separately for reference only. They are not added to basic pay, the payslip or Net Pay.</b>
+                Deductions = CA partial payment + Coop + SSS + Pag-Ibig + Philhealth + Loans + Other. Click a driver for the day-by-day breakdown. <b>Incentives are shown separately for reference only. They are not added to basic pay, the payslip or Net Pay.</b>
               </p>
 
               <div className="rv-table-scroll">
